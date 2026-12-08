@@ -1,0 +1,11 @@
+# Personal settings (drive UUIDs, Discord IDs, possibly the bot token)
+drive-sync.env
+*.env
+!config/drive-sync.env.example
+
+# Private working notes
+external-drive-sync-handoff.md
+
+# Python
+__pycache__/
+*.pyc

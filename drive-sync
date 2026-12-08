@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+#
+# drive-sync: one-way sync of an active USB drive to a backup drive.
+#
+# - The active drive is mounted read-only and is never modified.
+# - The backup becomes a mirror of the active drive. Files the mirror would delete or
+#   overwrite are moved to <backup>/_deleted/<run-id>/ instead, keeping their folders.
+# - A dry run comes first. If it would delete/overwrite an unusually large share or
+#   amount of the backup, confirmation is asked for (Discord); without a yes, nothing
+#   is changed. --force skips this.
+# - Status goes to Discord (NOTIFY_COMMAND). The log goes to stdout, which systemd
+#   keeps in the journal: journalctl -u drive-sync
+# - When finished (success or not) the active drive is unmounted: safe to unplug.
+#
+# Normally started by systemd (drive-sync.service) when the active drive is plugged in.
+#
+# Usage: drive-sync [--dry-run] [--force]
+#   -n, --dry-run   show what would change, change nothing
+#   -f, --force     skip the large-change confirmation for this run
+#
+set -uo pipefail
+
+usage() { sed -n '/^# Usage:/,/^#$/s/^# \{0,1\}//p' "$0"; }
+
+LIB_DIR="$(dirname "$(readlink -f "$0")")/lib"
+
+MODE="sync"
+FORCE=0
+for arg in "$@"; do
+  case "$arg" in
+    -n|--dry-run) MODE="dry-run" ;;
+    -f|--force)   FORCE=1 ;;
+    -h|--help)    usage; exit 0 ;;
+    *) echo "drive-sync: unknown option '$arg'" >&2; usage >&2; exit 64 ;;
+  esac
+done
+
+for lib in config run mounts plan notify; do
+  # shellcheck source=/dev/null
+  source "$LIB_DIR/$lib.sh"
+done
+
+load_config "${DRIVE_SYNC_CONFIG:-/etc/drive-sync/drive-sync.env}"
+export DRIVE_SYNC_CONFIG="$CONFIG_FILE"     # discord.py reads its DISCORD_* keys from here
+
+if [[ -z ${ACTIVE_PATH_OVERRIDE:-} || -z ${BACKUP_PATH_OVERRIDE:-} ]] && (( EUID != 0 )); then
+  echo "drive-sync: must be run as root (it mounts the drives). Try: sudo drive-sync $*" >&2
+  exit 77
+fi
+
+# ---- run state (read by notify.sh) -------------------------------------------------
+RUN_ID="$(date +%Y-%m-%d_%H%M%S)"
+STARTED_EPOCH="$(date +%s)"
+STATUS="RUNNING"
+MESSAGE="started"
+COUNT_NEW=0
+COUNT_CHANGED=0
+COUNT_DELETED=0
+COPY_BYTES=0
+MOVED_BYTES=0
+BACKUP_FILE_COUNT=0
+GUARD_NOTE=""
+GUARD_REASON=""
+MOVED_TO=""
+ACTIVE_UNMOUNTED="n/a"
+MONITOR_PID=""
+CONFIRM_PID=""
+FINISHING=0
+
+# Temporary files of this run (plan, change list, progress); removed at the end.
+RUN_TMP="$RUN_DIR/run-${RUN_ID}-$$"
+mkdir -p "$RUN_TMP" || { echo "drive-sync: cannot create $RUN_TMP" >&2; exit 73; }
+
+trap on_exit EXIT
+trap 'fail "interrupted by a signal"' INT TERM HUP
+
+acquire_lock
+
+log "drive-sync started: mode=$MODE force=$FORCE run=$RUN_ID"
+log "Active: $ACTIVE_LABEL (UUID $ACTIVE_UUID) -> Backup: $BACKUP_LABEL (UUID $BACKUP_UUID)"
+emit_event started
+
+prepare_drive active "$ACTIVE_UUID" ro "${ACTIVE_PATH_OVERRIDE:-}"
+if [[ $MODE == dry-run ]]; then
+  prepare_drive backup "$BACKUP_UUID" ro "${BACKUP_PATH_OVERRIDE:-}"
+else
+  prepare_drive backup "$BACKUP_UUID" rw "${BACKUP_PATH_OVERRIDE:-}"
+fi
+
+plan_changes
+
+if [[ $MODE == dry-run ]]; then
+  show_moved_list
+  evaluate_guard report
+  finish_with DRY_RUN "Preview only, nothing changed. Would add $COUNT_NEW, update $COUNT_CHANGED and remove $COUNT_DELETED file(s), copy $(human_bytes "$COPY_BYTES") and move $(human_bytes "$MOVED_BYTES") into $DELETED_DIR_NAME/${GUARD_NOTE:+. $GUARD_NOTE}"
+fi
+
+evaluate_guard enforce
+run_sync
+
+if [[ -n ${RSYNC_WARNING:-} ]]; then
+  finish_with WARNING "Synced with warnings: $RSYNC_WARNING"
+fi
+if (( COUNT_NEW + COUNT_CHANGED + COUNT_DELETED == 0 )); then
+  finish_with SUCCESS "No changes"
+fi
+finish_with SUCCESS "Synced: $COUNT_NEW new, $COUNT_CHANGED updated, $COUNT_DELETED removed, $(human_bytes "$COPY_BYTES") copied${MOVED_TO:+ (old versions in $MOVED_TO)}${GUARD_NOTE:+. $GUARD_NOTE}"

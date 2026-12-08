@@ -1,0 +1,16 @@
+# Paths never synced from the active drive to the backup (rsync exclude patterns).
+# A leading "/" anchors the pattern to the root of the drive.
+# Note: excluded paths that already exist on the backup are left alone (never deleted).
+
+# Operating-system folders created on removable drives
+/System Volume Information/
+/$RECYCLE.BIN/
+/.Trashes/
+/.Spotlight-V100/
+/.fseventsd/
+/.TemporaryItems/
+
+# macOS / Windows clutter. Uncomment to skip it everywhere on the drive.
+# .DS_Store
+# ._*
+# Thumbs.db

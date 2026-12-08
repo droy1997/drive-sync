@@ -1,0 +1,17 @@
+[Unit]
+Description=drive-sync: mirror the active drive to the backup drive
+Documentation=file:/usr/local/lib/drive-sync/README.md
+# Started by /etc/udev/rules.d/90-drive-sync.rules when the active drive is plugged in.
+# Can also be run by hand: sudo drive-sync [--dry-run] [--force]
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/drive-sync/drive-sync
+# A big first sync can take hours.
+TimeoutStartSec=infinity
+# The log lists every file before a large change; don't drop lines.
+LogRateLimitIntervalSec=0
+# Stay out of the way if the desktop is in use.
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
