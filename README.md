@@ -76,3 +76,7 @@ To use something other than Discord, set `NOTIFY_COMMAND` and `CONFIRM_COMMAND` 
 - If the active drive is plugged in while the server boots, a sync runs at boot.
 - A folder named `_deleted` at the root of the active drive is not synced.
 - Drives are matched by filesystem UUID, so reformatting a drive changes its UUID. Update the settings and re-run `install.sh` afterwards.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
