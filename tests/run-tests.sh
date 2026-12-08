@@ -59,7 +59,7 @@ last_status() { sed -n 's/.*  Result: \([A-Z_]*\) - .*/\1/p' "$WORK/last-output"
 last_msg() { sed -n 's/.*  Result: [A-Z_]* - //p' "$WORK/last-output"; }
 output_has() { grep -q -- "$1" "$WORK/last-output"; }
 moved_dir() { ls -d "$B"/_deleted/*/ 2>/dev/null | tail -n1; }
-same_tree() { diff -r --exclude=_deleted --exclude='System Volume Information' "$A" "$B" >/dev/null; }
+same_tree() { diff -r --exclude=_deleted --exclude='System Volume Information' --exclude=node_modules --exclude=__pycache__ --exclude=old "$A" "$B" >/dev/null; }
 tree_sum() { find "$B" -printf '%P %s %T@\n' | sort | md5sum; }
 events() { cut -d'|' -f1 "$WORK/events.txt" | grep -v '^progress$' | tr '\n' ' '; }
 # Creates 10 files and syncs them, then deletes them: the next run needs confirmation.
@@ -74,13 +74,21 @@ echo "report v1" >"$A/docs/report.txt"
 echo "notes" >"$A/docs/sub/notes.md"
 echo "name with spaces" >"$A/docs/my file (1).txt"
 echo "windows junk" >"$A/System Volume Information/x"
+mkdir -p "$A/code/app/node_modules/lib" "$A/code/app/src/__pycache__" "$B/old/node_modules"
+echo "dep" >"$A/code/app/node_modules/lib/index.js"
+echo "cache" >"$A/code/app/src/__pycache__/m.pyc"
+echo "src" >"$A/code/app/src/main.py"
+echo "old dep" >"$B/old/node_modules/x.js"     # already on the backup, not on the active drive
 run
 check "exit code 0" test "$RC" -eq 0
 check "status SUCCESS" test "$(last_status)" = SUCCESS
 check "backup equals active" same_tree
 check "excluded OS folder not copied" test ! -e "$B/System Volume Information"
+check "node_modules and __pycache__ not copied" test ! -e "$B/code/app/node_modules" -a ! -e "$B/code/app/src/__pycache__"
+check "project source still copied" test -f "$B/code/app/src/main.py"
+check "excluded folder already on the backup is kept" test -f "$B/old/node_modules/x.js"
 check "no _deleted folder when nothing removed" test ! -d "$B/_deleted"
-check "13 new files counted" grep -q '^finished|SUCCESS|13|0|0|' "$WORK/events.txt"
+check "14 new files counted" grep -q '^finished|SUCCESS|14|0|0|' "$WORK/events.txt"
 check "events: started planned syncing finished" test "$(events)" = "started planned syncing finished "
 check "no files left behind in the run folder" test -z "$(ls -A "$RUNDIR")"
 

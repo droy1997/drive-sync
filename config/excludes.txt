@@ -10,6 +10,14 @@
 /.fseventsd/
 /.TemporaryItems/
 
+# Regenerated dependency and cache folders inside code projects, anywhere on the
+# drive. They hold huge numbers of tiny files and make every scan slow; reinstalling
+# the project's dependencies recreates them. (.git folders are kept: they hold history.)
+node_modules/
+__pycache__/
+.venv/
+venv/
+
 # macOS / Windows clutter. Uncomment to skip it everywhere on the drive.
 # .DS_Store
 # ._*
