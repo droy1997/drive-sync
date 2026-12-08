@@ -196,7 +196,7 @@ progress_monitor() {
     [[ $bytes =~ ^[0-9]+$ ]] || continue
     export SYNC_PROGRESS_BYTES="$bytes"
     export SYNC_PROGRESS_TOTAL_BYTES="$COPY_BYTES"
-    export SYNC_PROGRESS_PERCENT=$(( COPY_BYTES > 0 ? (bytes * 100 / COPY_BYTES > 99 ? 99 : bytes * 100 / COPY_BYTES) : 99 ))
+    export SYNC_PROGRESS_PERCENT=$(( COPY_BYTES > 0 ? (bytes * 100 / COPY_BYTES > 99 ? 99 : bytes * 100 / COPY_BYTES) : 0 ))
     export SYNC_PROGRESS_ELAPSED_SECONDS=$(( $(date +%s) - started ))
     emit_event progress
   done

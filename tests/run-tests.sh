@@ -290,6 +290,12 @@ check "failed + safe to unplug" grep -q 'Sync FAILED.*rsync failed.*Took 1m 15s.
 SYNC_EVENT=finished SYNC_STATUS=SUCCESS SYNC_MESSAGE="Synced" SYNC_SAFE_TO_UNPLUG=NO SYNC_ACTIVE_LABEL="Work SSD" \
   DRIVE_SYNC_CONFIG="$CONF" python3 "$REPO/integrations/discord.py" notify
 check "not unmounted -> do NOT unplug" grep -q 'Do NOT unplug yet' <(reqs)
+: >"$REQ"
+SYNC_EVENT=progress SYNC_PROGRESS_BYTES=0 SYNC_PROGRESS_TOTAL_BYTES=0 SYNC_PROGRESS_PERCENT=0 \
+  SYNC_PROGRESS_ELAPSED_SECONDS=200 SYNC_FILES_DELETED=353 SYNC_DELETED_DIR_NAME=_deleted SYNC_STARTED="2026-12-08 10:35:07" \
+  DRIVE_SYNC_CONFIG="$CONF" python3 "$REPO/integrations/discord.py" notify
+check "nothing to copy: no fake percentage" grep -q 'Applying changes (nothing to copy): moving 353 files into `_deleted/`, updating folder dates · running 3m 20s' <(reqs)
+check "nothing to copy: no '99%' shown" test -z "$(grep -E '99%|0 B of 0 B' <(reqs))"
 
 echo "20. Nothing is written outside the drives"
 check "run folder empty after all runs" test -z "$(ls -A "$RUNDIR")"

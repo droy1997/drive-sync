@@ -183,6 +183,15 @@ def plan_line():
             f"{human_bytes(env_int('SYNC_MOVED_BYTES'))} to `{moved_dir}/`")
 
 
+def applying_text(elapsed):
+    """Status line for a run with nothing to copy (only moves and folder dates)."""
+    moved = env_int("SYNC_FILES_CHANGED") + env_int("SYNC_FILES_DELETED")
+    work = (f"moving {moved} file{'s' if moved != 1 else ''} into `{env('SYNC_DELETED_DIR_NAME', '_deleted')}/`, "
+            if moved else "")
+    running = f" · running {human_duration(elapsed)}" if elapsed else ""
+    return f"⏳ Applying changes (nothing to copy): {work}updating folder dates{running}"
+
+
 def started_at():
     return env("SYNC_STARTED")[11:16]  # HH:MM
 
@@ -281,10 +290,16 @@ def notify(settings):
     elif event == "waiting_confirmation":
         update_status(f"{plan_line()}\n⏸️ Large change, waiting for your confirmation (see below).")
     elif event == "syncing":
-        update_status(f"{plan_line()}\n⏳ Syncing… 0%")
+        if env_int("SYNC_COPY_BYTES") == 0:
+            update_status(f"{plan_line()}\n{applying_text(0)}")
+        else:
+            update_status(f"{plan_line()}\n⏳ Syncing… 0%")
     elif event == "progress":
         done, total = env_int("SYNC_PROGRESS_BYTES"), env_int("SYNC_PROGRESS_TOTAL_BYTES")
         elapsed = max(env_int("SYNC_PROGRESS_ELAPSED_SECONDS"), 1)
+        if total == 0:  # nothing to copy: no meaningful percentage
+            update_status(f"{plan_line()}\n{applying_text(elapsed)}")
+            return 0
         rate = done / elapsed
         eta = f" · about {human_duration((total - done) / rate)} left" if rate > 0 and total > done else ""
         update_status(f"{plan_line()}\n⏳ Syncing… {env_int('SYNC_PROGRESS_PERCENT')}% · "
