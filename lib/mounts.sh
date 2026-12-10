@@ -54,8 +54,9 @@ prepare_drive() {
   else
     path="$RUN_DIR/$role"
     mkdir -p "$path" || fail "cannot create mount folder $path"
+    clear_leftover_mount "$path" "$label"
     if mountpoint -q "$path"; then
-      fail "something else is already mounted at $path"
+      fail "something else is already mounted at $path (see: findmnt $path)"
     fi
     mount -t exfat -o "$mode,noatime" "$dev" "$path" \
       || fail "could not mount $label ($dev) at $path"
@@ -92,6 +93,22 @@ unmount_path() {
   return 1
 }
 
+# clear_leftover_mount PATH LABEL: if a mount at PATH (one of our own mount folders)
+# belongs to a device that no longer exists, an earlier run lost its drive mid-run
+# and could not clean up. Detach that dead mount so this run can proceed. A mount
+# whose device still exists is left alone.
+clear_leftover_mount() {
+  local path=$1 label=$2 src
+  mountpoint -q "$path" || return 0
+  src=$(findmnt -nl -o SOURCE -M "$path" 2>/dev/null)
+  [[ -n $src && ! -e $src ]] || return 0
+  if umount -l "$path" 2>/dev/null; then
+    log "$label: removed a leftover mount of $src at $path (device no longer exists)"
+  else
+    log "$label: could not remove the leftover mount of $src at $path"
+  fi
+}
+
 release_drives() {
   # Backup: put it back the way we found it (only unmount it if we mounted it).
   if [[ ${BACKUP_PREPARED:-0} == 1 && ${BACKUP_WE_MOUNTED:-0} == 1 ]]; then
@@ -106,11 +123,16 @@ release_drives() {
       while IFS= read -r mp; do
         [[ -n $mp ]] && unmount_path "$mp" "$ACTIVE_LABEL"
       done < <(mountpoints_of "$ACTIVE_UUID")
-    elif [[ ${ACTIVE_WE_MOUNTED:-0} == 1 ]]; then
+    fi
+    # Our own mount, even if the lookup by UUID missed it: when the drive is
+    # unplugged mid-run, its UUID no longer resolves, but the dead mount remains
+    # and would block every later run.
+    if [[ ${ACTIVE_WE_MOUNTED:-0} == 1 ]] && mountpoint -q "$ACTIVE_PATH"; then
       unmount_path "$ACTIVE_PATH" "$ACTIVE_LABEL"
     fi
     [[ ${ACTIVE_WE_MOUNTED:-0} == 1 ]] && rmdir "$RUN_DIR/active" 2>/dev/null
-    if [[ -z $(mountpoints_of "$ACTIVE_UUID") ]]; then
+    if [[ -z $(mountpoints_of "$ACTIVE_UUID") ]] \
+       && ! { [[ ${ACTIVE_WE_MOUNTED:-0} == 1 ]] && mountpoint -q "$ACTIVE_PATH"; }; then
       ACTIVE_UNMOUNTED="yes"
     else
       ACTIVE_UNMOUNTED="no"

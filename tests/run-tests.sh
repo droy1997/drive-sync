@@ -321,6 +321,62 @@ check "settings file is parsed, never executed" test ! -e /tmp/pwned
 bash -c 'source "$1/lib/config.sh"; printf "%s\n" "ACTIVE_UUID=\"A B\"  # c" "export BACKUP_UUID='"'"'x#y'"'"'" "ACTIVE_LABEL=My drive   # note" "GUARD_MAX_GB=5" >"$2"; load_config "$2"; echo "$ACTIVE_UUID|$BACKUP_UUID|$ACTIVE_LABEL|$GUARD_MAX_GB|$GUARD_MIN_FILES"' _ "$REPO" "$WORK/bad.env" >"$WORK/last-output" 2>&1
 check "quotes, export, inline comments, defaults" test "$(cat "$WORK/last-output")" = "A B|x#y|My drive|5|50"
 
+echo "22. Active drive unplugged mid-run: its dead mount is cleaned up"
+# Fake findmnt/mountpoint/umount over a mount table file ("target source uuid" per
+# line), so the real mount code can be tested without root or drives. A device that
+# was unplugged has no UUID any more, like findmnt shows for a dead mount.
+M="$WORK/mounts"; mkdir -p "$M/bin" "$M/run/active"
+cat >"$M/bin/findmnt" <<EOF
+#!/usr/bin/env bash
+col=\$3 key=\$4 val=\$5
+while read -r t s u; do
+  case "\$key" in -S) [[ "UUID=\$u" == "\$val" ]] || continue ;; -M) [[ \$t == "\$val" ]] || continue ;; esac
+  case "\$col" in TARGET) echo "\$t" ;; SOURCE) echo "\$s" ;; UUID) echo "\$u" ;; OPTIONS) echo ro ;; esac
+done <"$M/table"
+EOF
+cat >"$M/bin/mountpoint" <<EOF
+#!/usr/bin/env bash
+grep -q "^\$2 " "$M/table"
+EOF
+cat >"$M/bin/umount" <<EOF
+#!/usr/bin/env bash
+p=\${!#}; echo "\$*" >>"$M/umount-calls"
+grep -q "^\$p " "$M/table" || exit 32
+grep -v "^\$p " "$M/table" >"$M/table.new"; mv "$M/table.new" "$M/table"
+EOF
+printf '#!/bin/sh\n' >"$M/bin/sync"
+chmod +x "$M"/bin/*
+# mounts_lib CODE [ARGS]: runs CODE with the mount functions loaded and the fakes first in PATH.
+mounts_lib() { PATH="$M/bin:$PATH" bash -c 'source "$1/lib/run.sh"; source "$1/lib/mounts.sh"; code=$2; shift 2; eval "$code"' _ "$REPO" "$@"; }
+dead_run() { MODE=sync ACTIVE_UUID=TEST-ACTIVE ACTIVE_LABEL=Act RUN_DIR="$M/run" ACTIVE_PREPARED=1 \
+  ACTIVE_OVERRIDE=0 ACTIVE_WE_MOUNTED=1 ACTIVE_PATH="$M/run/active" \
+  mounts_lib "sleep() { :; }; release_drives; echo \"unmounted=\$ACTIVE_UNMOUNTED\"" >"$WORK/last-output" 2>&1; }
+
+echo "$M/run/active /dev/gone-sdc1 " >"$M/table"; : >"$M/umount-calls"
+dead_run
+check "end of run unmounts our dead mount" test ! -s "$M/table"
+check "...and only then says safe to unplug" output_has 'unmounted=yes'
+
+echo "$M/run/active /dev/gone-sdc1 " >"$M/table"; : >"$M/umount-calls"
+printf '#!/bin/sh\nexit 32\n' >"$M/bin/umount"     # a mount that cannot be removed
+dead_run
+check "a mount that stays is NOT reported safe to unplug" output_has 'unmounted=no'
+
+cat >"$M/bin/umount" <<EOF
+#!/usr/bin/env bash
+p=\${!#}; echo "\$*" >>"$M/umount-calls"
+grep -v "^\$p " "$M/table" >"$M/table.new"; mv "$M/table.new" "$M/table"
+EOF
+chmod +x "$M/bin/umount"
+echo "$M/run/active /dev/gone-sdc1 " >"$M/table"; : >"$M/umount-calls"
+mounts_lib 'clear_leftover_mount "$1" Act' "$M/run/active" >"$WORK/last-output" 2>&1
+check "next run removes a leftover dead mount" test ! -s "$M/table"
+check "...and logs it" output_has 'removed a leftover mount of /dev/gone-sdc1'
+echo "$M/run/active /dev/null TEST-OTHER" >"$M/table"; : >"$M/umount-calls"   # /dev/null: a device that exists
+mounts_lib 'clear_leftover_mount "$1" Act' "$M/run/active" >"$WORK/last-output" 2>&1
+check "a mount whose device still exists is left alone" test ! -s "$M/umount-calls"
+rm -rf "$M"
+
 echo
 echo "Passed: $PASS  Failed: $FAILS"
 (( FAILS == 0 ))
